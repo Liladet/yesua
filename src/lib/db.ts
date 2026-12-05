@@ -1,6 +1,8 @@
 /**
- * Local-only persistence (IndexedDB) plus the optional Telegram delivery helper.
- * Nothing in this module talks to a project-owned server: there is no backend here.
+ * Local-only persistence (IndexedDB) plus the SOS delivery helper.
+ * Evidence, settings and drafts never leave the device. The only network call
+ * is the SOS message, which goes to the project's own relay at /api/sos so no
+ * bot token is ever stored in the browser.
  */
 import type { Lang } from "../data/strings";
 
@@ -99,10 +101,25 @@ export async function withStore<T>(
 
 /* ------------------------------- settings -------------------------------- */
 
+const RELAY = "server-relay";
+
 export async function getSettings(): Promise<Settings | undefined> {
-  return withStore<Settings | undefined>("settings", "readonly", (store) =>
-    store.get(SETTINGS_KEY),
+  const row = await withStore<Settings | undefined>(
+    "settings",
+    "readonly",
+    (store) => store.get(SETTINGS_KEY),
   );
+  if (!row) return undefined;
+  // Alerts go through the server relay, so no bot token is ever kept on the
+  // device. This also clears any token typed in earlier versions.
+  if (row.telegramToken !== RELAY || row.telegramChatId !== RELAY) {
+    const clean = { ...row, telegramToken: RELAY, telegramChatId: RELAY };
+    await withStore<IDBValidKey>("settings", "readwrite", (store) =>
+      store.put(clean),
+    );
+    return clean;
+  }
+  return row;
 }
 
 export async function saveSettings(
@@ -173,28 +190,26 @@ export async function wipeAll(): Promise<void> {
   }
 }
 
-/* --------------------------- optional delivery ---------------------------- */
+/* ------------------------------ SOS delivery ------------------------------ */
 
 /**
- * Optional Telegram relay. Credentials are typed by the user in Settings and
- * stored only on this device. Returns false when offline or unconfigured so the
- * caller can keep the alert queued for a later retry.
+ * Sends the alert text to the project's own relay (/api/sos), which holds the
+ * bot token on the server. The first two parameters are kept so existing
+ * callers still compile; they are ignored. Returns false when offline or when
+ * the relay fails, so the caller can keep the alert queued for a later retry.
  */
 export async function sendTelegram(
-  token: string,
-  chatId: string,
+  _token: string,
+  _chatId: string,
   text: string,
 ): Promise<boolean> {
-  if (!token || !chatId || !navigator.onLine) return false;
+  if (!navigator.onLine) return false;
   try {
-    const response = await fetch(
-      `https://api.telegram.org/bot${token}/sendMessage`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chat_id: chatId, text }),
-      },
-    );
+    const response = await fetch("/api/sos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
     return response.ok;
   } catch {
     return false;
