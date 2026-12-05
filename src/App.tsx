@@ -189,8 +189,10 @@ function AppShell() {
             duressSalt,
             disguise: "calculator",
             lang: "am",
-            telegramToken: "",
-            telegramChatId: "",
+            // CHANGED: alerts go through the server relay (/api/sos), so no
+            // bot token or chat ID is stored on the device.
+            telegramToken: "server-relay",
+            telegramChatId: "server-relay",
             checklist: {},
             consentDraft: null,
           });
